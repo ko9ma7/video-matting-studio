@@ -33,10 +33,16 @@ const state = {
 
   // Matting Settings
   mattingEnabled: false,
-  mattingEngine: 'ai', // 'ai' | 'chroma'
+  mattingEngine: 'wand', // 'wand' | 'object' | 'ai' | 'chroma'
   aiThreshold: 0.5,
   chromaColor: '#00d26a',
   chromaTolerance: 55,
+  wandMode: 'remove', // 'remove' | 'keep'
+  wandTolerance: 36,
+  wandPoints: [], // [{ x, y }] normalized
+  objectPoint: null, // { x, y } normalized
+  keepBoxes: [], // [{ id, x, y, w, h }] normalized
+  roiOnly: false,
   mattingFeather: 2,
   bgMode: 'transparent', // 'transparent' | 'green' | 'color' | 'blur' | 'image'
   bgColor: '#1e293b',
@@ -53,6 +59,9 @@ const state = {
 
   // Interaction Modes
   drawBoxMode: false,
+  drawKeepMode: false,
+  wandPickMode: false,
+  objectPickMode: false,
   eyedropperMode: false,
   isExporting: false,
   cancelExportRequested: false,
@@ -109,6 +118,17 @@ const els = {
   toggleMatting: $('toggleMatting'),
   engineSelect: $('engineSelect'),
   aiStatusText: $('aiStatusText'),
+  wandParams: $('wandParams'),
+  btnWandPick: $('btnWandPick'),
+  wandModeSelect: $('wandModeSelect'),
+  wandTolerance: $('wandTolerance'),
+  wandToleranceVal: $('wandToleranceVal'),
+  wandCount: $('wandCount'),
+  btnClearWand: $('btnClearWand'),
+  objectParams: $('objectParams'),
+  btnObjectPick: $('btnObjectPick'),
+  objectPointLabel: $('objectPointLabel'),
+  btnClearObject: $('btnClearObject'),
   aiParams: $('aiParams'),
   chromaParams: $('chromaParams'),
   aiThreshold: $('aiThreshold'),
@@ -117,6 +137,10 @@ const els = {
   btnEyedropper: $('btnEyedropper'),
   chromaTolerance: $('chromaTolerance'),
   chromaToleranceVal: $('chromaToleranceVal'),
+  keepCount: $('keepCount'),
+  btnClearKeep: $('btnClearKeep'),
+  btnDrawKeepBox: $('btnDrawKeepBox'),
+  toggleRoiOnly: $('toggleRoiOnly'),
   mattingFeather: $('mattingFeather'),
   mattingFeatherVal: $('mattingFeatherVal'),
   bgModeGrid: $('bgModeGrid'),
@@ -234,15 +258,16 @@ function bindFileEvents() {
     const file = new File([blob], 'sample-greenscreen-demo.gif', { type: 'image/gif' });
     await loadMediaFile(file);
 
-    // Pre-configure Chroma-Key + Watermark Box so visitors see both features working instantly!
+    // Pre-configure Magic Wand + Watermark Box so visitors see precise contiguous matting immediately!
     state.mattingEnabled = true;
     els.toggleMatting.checked = true;
-    setMattingEngine('chroma');
-    state.chromaColor = '#00d26a';
-    els.chromaColor.value = '#00d26a';
-    state.chromaTolerance = 68;
-    els.chromaTolerance.value = '68';
-    els.chromaToleranceVal.textContent = '68';
+    setMattingEngine('wand');
+    state.wandMode = 'remove';
+    state.wandPoints = [{ x: 0.15, y: 0.55 }];
+    state.wandTolerance = 45;
+    els.wandTolerance.value = '45';
+    els.wandToleranceVal.textContent = '45';
+    els.wandCount.textContent = '1';
 
     state.watermarkEnabled = true;
     els.toggleWatermark.checked = true;
@@ -254,7 +279,7 @@ function bindFileEvents() {
     updateExportSummary();
     renderCurrentFrame();
     setPlaying(true);
-    showHint('그린스크린 누끼 + 우측 하단 워터마크 제거가 동시에 적용되었습니다! "전/후 비교"를 눌러보세요.', 4500);
+    showHint('마법봉 누끼(연결 배경만 제거) + 우측 하단 워터마크 제거가 동시 적용되었습니다! "전/후 비교"를 눌러보세요.', 4500);
   };
 
   const loadStudioDemo = async () => {
@@ -351,6 +376,12 @@ async function loadMediaFile(file) {
     state.trimStart = 0;
     state.trimEnd = state.duration;
     state.boxes = [];
+    state.wandPoints = [];
+    state.objectPoint = null;
+    state.keepBoxes = [];
+    els.wandCount.textContent = '0';
+    els.keepCount.textContent = '0';
+    els.objectPointLabel.textContent = '아직 대상을 클릭하지 않았습니다.';
 
     els.mediaTitle.textContent = `${state.fileName} (${state.width}×${state.height})`;
     els.dropzone.classList.add('hidden');
@@ -661,10 +692,15 @@ function processSourceToCanvas(inCanvas, outCtx, w, h) {
     temp.getContext('2d').drawImage(outCtx.canvas, 0, 0);
 
     mattingEngine.processFrame(temp, outCtx, w, h, {
-      engine: state.mattingEngine,
+      engine: state.roiOnly && state.keepBoxes.length > 0 ? 'roi' : state.mattingEngine,
       threshold: state.aiThreshold,
       chromaColor: state.chromaColor,
       chromaTolerance: state.chromaTolerance,
+      wandMode: state.wandMode,
+      wandTolerance: state.wandTolerance,
+      wandPoints: state.wandPoints,
+      objectPoint: state.objectPoint,
+      keepBoxes: state.keepBoxes,
       feather: state.mattingFeather,
       bgMode: state.bgMode,
       bgColor: state.bgColor,
@@ -712,6 +748,10 @@ function bindMattingControls() {
     state.mattingEnabled = els.toggleMatting.checked;
     if (state.mattingEnabled && state.mattingEngine === 'ai') {
       await loadAIMattingIfNeeded();
+    } else if (state.mattingEnabled && state.mattingEngine === 'object') {
+      await loadInteractiveAIModIfNeeded();
+    } else if (state.mattingEnabled && state.mattingEngine === 'object') {
+      await loadInteractiveAIModIfNeeded();
     }
     updateExportSummary();
     renderCurrentFrame();
@@ -722,9 +762,98 @@ function bindMattingControls() {
       setMattingEngine(btn.dataset.engine);
       if (state.mattingEnabled && state.mattingEngine === 'ai') {
         await loadAIMattingIfNeeded();
+      } else if (state.mattingEnabled && state.mattingEngine === 'object') {
+        await loadInteractiveAIModIfNeeded();
       }
+      updateExportSummary();
       renderCurrentFrame();
     });
+  });
+
+  // Magic Wand Controls
+  els.btnWandPick.addEventListener('click', () => {
+    if (!state.mediaType) return;
+    const next = !state.wandPickMode;
+    clearInteractionModes();
+    state.wandPickMode = next;
+    if (next) {
+      state.mattingEnabled = true;
+      els.toggleMatting.checked = true;
+      setMattingEngine('wand');
+      showHint('영상에서 지울 배경(또는 남길 객체)을 클릭하세요. 여러 곳 클릭 가능!', 4000);
+    }
+    updateInteractionCursors();
+  });
+
+  els.wandModeSelect.querySelectorAll('.seg-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.wandMode = btn.dataset.wandmode;
+      els.wandModeSelect.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      renderCurrentFrame();
+    });
+  });
+
+  els.wandTolerance.addEventListener('input', () => {
+    state.wandTolerance = parseInt(els.wandTolerance.value, 10);
+    els.wandToleranceVal.textContent = String(state.wandTolerance);
+    renderCurrentFrame();
+  });
+
+  els.btnClearWand.addEventListener('click', () => {
+    state.wandPoints = [];
+    els.wandCount.textContent = '0';
+    renderBoxOverlays();
+    renderCurrentFrame();
+  });
+
+  // AI Interactive Object Click Controls
+  els.btnObjectPick.addEventListener('click', async () => {
+    if (!state.mediaType) return;
+    const next = !state.objectPickMode;
+    clearInteractionModes();
+    state.objectPickMode = next;
+    if (next) {
+      state.mattingEnabled = true;
+      els.toggleMatting.checked = true;
+      setMattingEngine('object');
+      await loadInteractiveAIModIfNeeded();
+      showHint('화면에서 남기고 싶은 인물·캐릭터·물체 위를 한 번 클릭하세요!', 4000);
+    }
+    updateInteractionCursors();
+  });
+
+  els.btnClearObject.addEventListener('click', () => {
+    state.objectPoint = null;
+    els.objectPointLabel.textContent = '아직 대상을 클릭하지 않았습니다.';
+    renderBoxOverlays();
+    renderCurrentFrame();
+  });
+
+  // Keep / Protect Subject Box Controls
+  els.btnDrawKeepBox.addEventListener('click', () => {
+    if (!state.mediaType) return;
+    const next = !state.drawKeepMode;
+    clearInteractionModes();
+    state.drawKeepMode = next;
+    if (next) {
+      state.mattingEnabled = true;
+      els.toggleMatting.checked = true;
+      showHint('지우지 않고 보호할 인물·카드 영역을 마우스로 드래그해 감싸세요!', 4000);
+    }
+    updateInteractionCursors();
+  });
+
+  els.btnClearKeep.addEventListener('click', () => {
+    state.keepBoxes = [];
+    els.keepCount.textContent = '0';
+    renderBoxOverlays();
+    renderCurrentFrame();
+  });
+
+  els.toggleRoiOnly.addEventListener('change', () => {
+    state.roiOnly = els.toggleRoiOnly.checked;
+    updateExportSummary();
+    renderCurrentFrame();
   });
 
   els.aiThreshold.addEventListener('input', () => {
@@ -816,16 +945,40 @@ function setMattingEngine(engine) {
   els.engineSelect.querySelectorAll('.seg-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.engine === engine);
   });
+  els.wandParams.classList.toggle('hidden', engine !== 'wand');
+  els.objectParams.classList.toggle('hidden', engine !== 'object');
   els.aiParams.classList.toggle('hidden', engine !== 'ai');
   els.chromaParams.classList.toggle('hidden', engine !== 'chroma');
+
+  const desc = {
+    wand: '마법봉은 클릭한 영역과 연결된 색만 지워 얼굴·캐릭터가 같이 뚫리지 않습니다.',
+    object: '화면에서 남길 인물·캐릭터·사물을 클릭하면 AI(Magic Touch)가 그 대상만 따냅니다.',
+    ai: 'MediaPipe 온디바이스 AI(WASM/WebGL)로 인물 배경을 자동 분리합니다.',
+    chroma: '그린스크린이나 단색 배경 전체를 일괄 제거합니다. 얼굴이 같이 지워지면 아래 보호 박스를 쓰세요.',
+  };
+  els.aiStatusText.textContent = desc[engine] || '';
 }
 
 async function loadAIMattingIfNeeded() {
   if (mattingEngine.aiReady) return true;
-  const ok = await mattingEngine.ensureAI((msg) => {
+  return mattingEngine.ensureAI((msg) => {
     els.aiStatusText.textContent = msg;
   });
-  return ok;
+}
+
+async function loadInteractiveAIModIfNeeded() {
+  if (mattingEngine.interactiveReady) return true;
+  return mattingEngine.ensureInteractiveAI((msg) => {
+    els.aiStatusText.textContent = msg;
+  });
+}
+
+function clearInteractionModes() {
+  state.drawBoxMode = false;
+  state.drawKeepMode = false;
+  state.wandPickMode = false;
+  state.objectPickMode = false;
+  state.eyedropperMode = false;
 }
 
 /* ===================== WATERMARK CONTROLS ===================== */
@@ -838,9 +991,10 @@ function bindWatermarkControls() {
 
   const toggleDraw = () => {
     if (!state.mediaType) return;
-    state.drawBoxMode = !state.drawBoxMode;
+    const next = !state.drawBoxMode;
+    clearInteractionModes();
+    state.drawBoxMode = next;
     if (state.drawBoxMode) {
-      state.eyedropperMode = false;
       state.watermarkEnabled = true;
       els.toggleWatermark.checked = true;
       showHint('영상 위에서 워터마크가 있는 부분을 마우스로 드래그하세요.', 4000);
@@ -909,24 +1063,62 @@ function renderBoxList() {
   });
 }
 
-function renderBoxOverlays(draftBox = null) {
+function renderBoxOverlays(draftBox = null, draftType = 'wm') {
   els.overlayLayer.innerHTML = '';
-  if (!state.drawBoxMode && !draftBox) return;
 
-  state.boxes.forEach((box, idx) => {
-    const el = document.createElement('div');
-    el.className = 'roi-box';
-    el.style.left = `${box.x * 100}%`;
-    el.style.top = `${box.y * 100}%`;
-    el.style.width = `${box.w * 100}%`;
-    el.style.height = `${box.h * 100}%`;
-    el.innerHTML = `<span class="roi-box-label">#${idx + 1}</span>`;
-    els.overlayLayer.appendChild(el);
-  });
+  // Watermark ROI boxes
+  if (state.drawBoxMode || (draftBox && draftType === 'wm')) {
+    state.boxes.forEach((box, idx) => {
+      const el = document.createElement('div');
+      el.className = 'roi-box';
+      el.style.left = `${box.x * 100}%`;
+      el.style.top = `${box.y * 100}%`;
+      el.style.width = `${box.w * 100}%`;
+      el.style.height = `${box.h * 100}%`;
+      el.innerHTML = `<span class="roi-box-label">WM #${idx + 1}</span>`;
+      els.overlayLayer.appendChild(el);
+    });
+  }
+
+  // Keep / Protection ROI boxes
+  if (state.drawKeepMode || (draftBox && draftType === 'keep')) {
+    state.keepBoxes.forEach((box, idx) => {
+      const el = document.createElement('div');
+      el.className = 'roi-box keep';
+      el.style.left = `${box.x * 100}%`;
+      el.style.top = `${box.y * 100}%`;
+      el.style.width = `${box.w * 100}%`;
+      el.style.height = `${box.h * 100}%`;
+      el.innerHTML = `<span class="roi-box-label">보호 #${idx + 1}</span>`;
+      els.overlayLayer.appendChild(el);
+    });
+  }
+
+  // Magic Wand seed pins
+  if (state.wandPickMode) {
+    state.wandPoints.forEach((pt, idx) => {
+      const pin = document.createElement('div');
+      pin.className = 'pin-marker';
+      pin.style.left = `${pt.x * 100}%`;
+      pin.style.top = `${pt.y * 100}%`;
+      pin.textContent = String(idx + 1);
+      els.overlayLayer.appendChild(pin);
+    });
+  }
+
+  // Interactive AI Object target pin
+  if (state.objectPickMode && state.objectPoint) {
+    const pin = document.createElement('div');
+    pin.className = 'pin-marker pin-object';
+    pin.style.left = `${state.objectPoint.x * 100}%`;
+    pin.style.top = `${state.objectPoint.y * 100}%`;
+    pin.textContent = '◎';
+    els.overlayLayer.appendChild(pin);
+  }
 
   if (draftBox) {
     const el = document.createElement('div');
-    el.className = 'roi-box draft';
+    el.className = `roi-box ${draftType === 'keep' ? 'keep' : 'draft'}`;
     el.style.left = `${draftBox.x * 100}%`;
     el.style.top = `${draftBox.y * 100}%`;
     el.style.width = `${draftBox.w * 100}%`;
@@ -963,12 +1155,30 @@ function bindCanvasInteractions() {
     window.addEventListener('pointerup', onUp);
   });
 
-  // Canvas Pointer Down (Draw Box or Eyedropper)
+  // Canvas Pointer Down (Wand Pick, Object Pick, Keep Box, Watermark Box, Eyedropper)
   els.previewCanvas.addEventListener('pointerdown', (e) => {
     if (!state.mediaType) return;
     const rect = els.previewCanvas.getBoundingClientRect();
     const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+
+    if (state.wandPickMode) {
+      state.wandPoints.push({ x: nx, y: ny });
+      els.wandCount.textContent = String(state.wandPoints.length);
+      renderBoxOverlays();
+      renderCurrentFrame();
+      showHint(`마법봉 지점 #${state.wandPoints.length} 추가 완료! 다른 배경도 클릭해 추가할 수 있습니다.`, 2600);
+      return;
+    }
+
+    if (state.objectPickMode) {
+      state.objectPoint = { x: nx, y: ny };
+      els.objectPointLabel.textContent = `대상 지정됨 (${Math.round(nx * 100)}%, ${Math.round(ny * 100)}%)`;
+      renderBoxOverlays();
+      renderCurrentFrame();
+      showHint('AI가 클릭한 대상을 추출했습니다! 다른 곳을 클릭해 대상을 바꿀 수 있습니다.', 2800);
+      return;
+    }
 
     if (state.eyedropperMode) {
       const px = Math.min(state.width - 1, Math.floor(nx * state.width));
@@ -984,7 +1194,8 @@ function bindCanvasInteractions() {
       return;
     }
 
-    if (state.drawBoxMode) {
+    if (state.drawBoxMode || state.drawKeepMode) {
+      const isKeep = state.drawKeepMode;
       const startX = nx;
       const startY = ny;
       let draft = { x: startX, y: startY, w: 0, h: 0 };
@@ -998,15 +1209,21 @@ function bindCanvasInteractions() {
           w: Math.abs(cx - startX),
           h: Math.abs(cy - startY),
         };
-        renderBoxOverlays(draft);
+        renderBoxOverlays(draft, isKeep ? 'keep' : 'wm');
       };
 
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         if (draft.w > 0.015 && draft.h > 0.015) {
-          state.boxes.push({ id: state.nextBoxId++, ...draft, enabled: true });
-          renderBoxList();
+          if (isKeep) {
+            state.keepBoxes.push({ id: state.nextBoxId++, ...draft });
+            els.keepCount.textContent = String(state.keepBoxes.length);
+            showHint('대상 보호 영역이 추가되었습니다! 이 영역 안은 절대 지워지지 않습니다.', 2600);
+          } else {
+            state.boxes.push({ id: state.nextBoxId++, ...draft, enabled: true });
+            renderBoxList();
+          }
           updateExportSummary();
           renderCurrentFrame();
         }
@@ -1020,12 +1237,24 @@ function bindCanvasInteractions() {
 }
 
 function updateInteractionCursors() {
-  els.canvasWrap.classList.toggle('draw-cursor', state.drawBoxMode);
-  els.canvasWrap.classList.toggle('eyedropper-cursor', state.eyedropperMode);
+  els.canvasWrap.classList.toggle('draw-cursor', state.drawBoxMode || state.drawKeepMode);
+  els.canvasWrap.classList.toggle(
+    'eyedropper-cursor',
+    state.eyedropperMode || state.wandPickMode || state.objectPickMode
+  );
   els.btnDrawBoxQuick.classList.toggle('active', state.drawBoxMode);
   els.btnToggleDrawMode.textContent = state.drawBoxMode
     ? '✅ 영역 지정 중 (클릭해서 종료)'
     : '✏️ 화면에 워터마크 영역 드래그 지정';
+  els.btnDrawKeepBox.textContent = state.drawKeepMode
+    ? '✅ 보호 박스 지정 중 (클릭해서 종료)'
+    : '🛡️ 대상 보호 박스 드래그 추가';
+  els.btnWandPick.textContent = state.wandPickMode
+    ? '✅ 마법봉 클릭 중 (클릭해서 종료)'
+    : '🪄 화면 클릭해 마법봉 지점 추가';
+  els.btnObjectPick.textContent = state.objectPickMode
+    ? '✅ 대상 클릭 대기 중 (클릭해서 종료)'
+    : '🎯 화면에서 남길 객체(인물·사물) 클릭';
   els.btnEyedropper.textContent = state.eyedropperMode
     ? '💧 클릭 대기 중...'
     : '💧 화면에서 색 찍기';
@@ -1059,7 +1288,8 @@ function updateExportSummary() {
 
   const effects = [];
   if (state.mattingEnabled) {
-    effects.push(state.mattingEngine === 'ai' ? 'AI 누끼' : '크로마키 누끼');
+    const names = { wand: '마법봉 누끼', object: 'AI 객체 누끼', ai: 'AI 인물 누끼', chroma: '크로마키 누끼' };
+    effects.push(state.roiOnly && state.keepBoxes.length > 0 ? '영역 추출 누끼' : names[state.mattingEngine] || '누끼');
   }
   if (state.watermarkEnabled && state.boxes.length > 0) {
     effects.push(`워터마크 제거(${state.boxes.length})`);
@@ -1094,6 +1324,8 @@ async function startExport() {
   try {
     if (state.mattingEnabled && state.mattingEngine === 'ai') {
       await loadAIMattingIfNeeded();
+    } else if (state.mattingEnabled && state.mattingEngine === 'object') {
+      await loadInteractiveAIModIfNeeded();
     }
 
     if (format === 'gif') {

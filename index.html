@@ -208,18 +208,53 @@
 
             <div id="mattingControls" class="control-stack">
               <div class="field">
-                <label>분리 엔진</label>
-                <div class="segmented" id="engineSelect">
-                  <button type="button" class="seg-btn active" data-engine="ai">AI 인물 누끼</button>
-                  <button type="button" class="seg-btn" data-engine="chroma">크로마키(색상)</button>
+                <label>대상 지정 · 분리 방식</label>
+                <div class="engine-grid" id="engineSelect">
+                  <button type="button" class="seg-btn active" data-engine="wand" title="클릭한 곳과 연결된 배경(또는 객체)만 정밀 분리">🪄 마법봉(연결)</button>
+                  <button type="button" class="seg-btn" data-engine="object" title="화면에서 클릭한 인물·캐릭터·사물 1개를 AI가 자동 인식">🎯 AI 객체 클릭</button>
+                  <button type="button" class="seg-btn" data-engine="ai" title="사람 인물만 자동으로 배경 분리">👤 AI 인물</button>
+                  <button type="button" class="seg-btn" data-engine="chroma" title="화면 전체에서 선택한 색상 일괄 제거">🎨 크로마키</button>
                 </div>
                 <p id="aiStatusText" class="status-note">
-                  MediaPipe 온디바이스 AI(WASM/WebGL)로 인물 배경을 자동 분리합니다.
+                  마법봉은 클릭한 영역과 연결된 색만 지워 얼굴·캐릭터가 같이 뚫리지 않습니다.
                 </p>
               </div>
 
+              <!-- Magic Wand Controls -->
+              <div id="wandParams" class="sub-group">
+                <button id="btnWandPick" class="btn btn-primary btn-sm btn-full" type="button">
+                  🪄 화면 클릭해 마법봉 지점 추가
+                </button>
+                <div class="segmented" id="wandModeSelect">
+                  <button type="button" class="seg-btn active" data-wandmode="remove">클릭한 배경 지우기</button>
+                  <button type="button" class="seg-btn" data-wandmode="keep">클릭한 객체만 남기기</button>
+                </div>
+                <div class="field">
+                  <div class="field-row">
+                    <label for="wandTolerance">마법봉 허용 범위</label>
+                    <span id="wandToleranceVal" class="mono">36</span>
+                  </div>
+                  <input id="wandTolerance" type="range" min="5" max="120" step="1" value="36" />
+                </div>
+                <div class="field-row">
+                  <span class="status-note">지정된 지점: <strong id="wandCount">0</strong>개</span>
+                  <button id="btnClearWand" class="link-btn" type="button">지점 초기화</button>
+                </div>
+              </div>
+
+              <!-- AI Interactive Object Click Controls -->
+              <div id="objectParams" class="sub-group hidden">
+                <button id="btnObjectPick" class="btn btn-primary btn-sm btn-full" type="button">
+                  🎯 화면에서 남길 객체(인물·사물) 클릭
+                </button>
+                <div class="field-row">
+                  <span id="objectPointLabel" class="status-note">아직 대상을 클릭하지 않았습니다.</span>
+                  <button id="btnClearObject" class="link-btn" type="button">초기화</button>
+                </div>
+              </div>
+
               <!-- AI-specific controls -->
-              <div id="aiParams" class="sub-group">
+              <div id="aiParams" class="sub-group hidden">
                 <div class="field">
                   <div class="field-row">
                     <label for="aiThreshold">마스크 민감도</label>
@@ -247,6 +282,22 @@
                   </div>
                   <input id="chromaTolerance" type="range" min="10" max="150" step="1" value="55" />
                 </div>
+              </div>
+
+              <!-- Keep / Protect Subject ROI (Works with ALL engines!) -->
+              <div class="sub-group">
+                <div class="field-row">
+                  <label>🛡️ 지우지 않을 대상 보호 영역 (<span id="keepCount">0</span>)</label>
+                  <button id="btnClearKeep" class="link-btn" type="button">초기화</button>
+                </div>
+                <p class="status-note">인물 얼굴이나 로고가 같이 지워질 때 보호 박스로 감싸면 100% 유지됩니다.</p>
+                <button id="btnDrawKeepBox" class="btn btn-secondary btn-sm btn-full" type="button">
+                  🛡️ 대상 보호 박스 드래그 추가
+                </button>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="toggleRoiOnly" />
+                  <span>보호 박스 안의 대상만 남기기 (영역 추출)</span>
+                </label>
               </div>
 
               <!-- Shared Matting Controls -->

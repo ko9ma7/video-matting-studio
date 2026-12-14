@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClipCut Studio — AI 영상·GIF 누끼 & 워터마크 제거 웹스튜디오</title>
+  <meta
+    name="description"
+    content="서버 업로드 없이 100% 브라우저 로컬에서 MP4·WebM 영상과 GIF의 배경을 제거(누끼)하고 워터마크를 지워 원하는 구간만 WebM·GIF로 내보내는 무료 웹 편집 스튜디오."
+  />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Studio Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="6" r="3"></circle>
+            <circle cx="6" cy="18" r="3"></circle>
+            <line x1="20" y1="4" x2="8.12" y2="15.88"></line>
+            <line x1="14.47" y1="14.48" x2="20" y2="20"></line>
+            <line x1="8.12" y1="8.12" x2="12" y2="12"></line>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>ClipCut Studio</h1>
+          <span class="brand-sub">영상 · GIF 누끼 &amp; 워터마크 제거 스튜디오</span>
+        </div>
+      </div>
+
+      <div class="topbar-meta">
+        <span class="pill pill-safe" title="파일이 외부 서버로 전송되지 않고 내 기기 브라우저에서만 처리됩니다.">
+          <span class="dot"></span> 100% 브라우저 로컬 처리 · 서버 전송 0B
+        </span>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btnOpenFileTop" class="btn btn-secondary" type="button">
+          파일 열기
+        </button>
+        <button id="btnDemoChromaTop" class="btn btn-accent-soft" type="button">
+          샘플 체험
+        </button>
+        <a
+          class="btn btn-ghost"
+          href="https://github.com/ko9ma7/video-matting-studio"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="GitHub 저장소 열기"
+        >
+          GitHub ↗
+        </a>
+      </div>
+    </header>
+
+    <!-- Main Editor Grid -->
+    <main class="workspace">
+      <!-- Left: Viewport + Timeline Player -->
+      <section class="stage-column">
+        <!-- Status / Mode Bar -->
+        <div class="stage-bar">
+          <div class="stage-info">
+            <span id="mediaBadge" class="badge">대기 중</span>
+            <span id="mediaTitle" class="media-name">영상(MP4/WebM/MOV) 또는 GIF를 업로드하세요</span>
+          </div>
+          <div class="stage-toggles">
+            <button id="btnSplitCompare" class="chip-btn" type="button" disabled title="원본과 편집 결과를 좌우로 비교합니다">
+              전/후 비교
+            </button>
+            <button id="btnDrawBoxQuick" class="chip-btn" type="button" disabled title="화면 위를 드래그해 워터마크 영역을 지정합니다">
+              + 워터마크 영역 지정
+            </button>
+          </div>
+        </div>
+
+        <!-- Canvas Viewport -->
+        <div id="viewport" class="viewport">
+          <!-- Empty State Dropzone -->
+          <div id="dropzone" class="dropzone">
+            <div class="dropzone-card">
+              <div class="drop-icon" aria-hidden="true">🎬</div>
+              <h2>영상이나 GIF를 끌어다 놓으세요</h2>
+              <p>
+                MP4 · WebM · MOV · GIF 지원 · 서버 업로드 없이 내 브라우저에서 바로
+                <strong>배경 누끼</strong>와 <strong>워터마크 제거</strong>를 편집합니다.
+              </p>
+              <div class="drop-actions">
+                <button id="btnPickFile" class="btn btn-primary btn-lg" type="button">
+                  영상 / GIF 파일 선택
+                </button>
+              </div>
+              <div class="demo-row">
+                <span class="demo-label">파일이 없다면 1초 샘플로 바로 체험:</span>
+                <div class="demo-buttons">
+                  <button id="btnSampleChroma" class="btn btn-secondary btn-sm" type="button">
+                    🟢 누끼 + 워터마크 동시 체험
+                  </button>
+                  <button id="btnSampleStudio" class="btn btn-secondary btn-sm" type="button">
+                    ✨ 워터마크 제거 전용 데모
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Active Canvas Wrapper -->
+          <div id="canvasWrap" class="canvas-wrap hidden">
+            <canvas id="previewCanvas"></canvas>
+            <!-- Interactive Overlay for ROI Boxes & Split Handle -->
+            <div id="overlayLayer" class="overlay-layer"></div>
+            <div id="splitLine" class="split-line hidden" title="좌우로 드래그해 원본/결과 비교">
+              <div class="split-handle">↔</div>
+              <span class="split-tag split-tag-left">원본</span>
+              <span class="split-tag split-tag-right">편집 결과</span>
+            </div>
+          </div>
+
+          <!-- Floating Interaction Hint -->
+          <div id="interactionHint" class="interaction-hint hidden"></div>
+        </div>
+
+        <!-- Timeline & Player Controls -->
+        <div class="player-dock" id="playerDock">
+          <div class="player-row">
+            <div class="transport-controls">
+              <button id="btnPlayPause" class="icon-btn icon-btn-primary" type="button" disabled title="재생 / 일시정지 (Space)">
+                ▶
+              </button>
+              <button id="btnPrevFrame" class="icon-btn" type="button" disabled title="이전 프레임 (←)">
+                ⏮
+              </button>
+              <button id="btnNextFrame" class="icon-btn" type="button" disabled title="다음 프레임 (→)">
+                ⏭
+              </button>
+              <button id="btnLoopRange" class="chip-btn active" type="button" disabled title="선택 구간 반복 재생">
+                구간 반복
+              </button>
+              <button id="btnMute" class="icon-btn" type="button" disabled title="음소거 토글">
+                🔊
+              </button>
+            </div>
+
+            <div class="time-readout">
+              <span id="currentTimeText" class="mono">00:00.0</span>
+              <span class="time-sep">/</span>
+              <span id="totalTimeText" class="mono muted">00:00.0</span>
+            </div>
+
+            <div class="trim-quick-actions">
+              <button id="btnSetIn" class="btn btn-ghost btn-xs" type="button" disabled title="현재 재생 위치를 시작점으로 지정">
+                [ 시작점 지정
+              </button>
+              <button id="btnSetOut" class="btn btn-ghost btn-xs" type="button" disabled title="현재 재생 위치를 종료점으로 지정">
+                종료점 지정 ]
+              </button>
+              <button id="btnResetTrim" class="btn btn-ghost btn-xs" type="button" disabled title="전체 구간으로 초기화">
+                전체
+              </button>
+            </div>
+          </div>
+
+          <!-- Visual Trim & Scrub Timeline -->
+          <div class="timeline-wrap">
+            <div id="timelineTrack" class="timeline-track">
+              <div id="timelineRange" class="timeline-range"></div>
+              <div id="timelinePlayhead" class="timeline-playhead"></div>
+              <div id="handleIn" class="trim-handle trim-handle-in" title="시작 지점(In) 드래그"></div>
+              <div id="handleOut" class="trim-handle trim-handle-out" title="종료 지점(Out) 드래그"></div>
+            </div>
+            <div class="timeline-meta">
+              <span id="trimSummaryText" class="mono">선택 구간: 00:00.0 ~ 00:00.0 (0.0초)</span>
+              <span id="fpsInfoText" class="muted">구간만 지정해 빠르게 내보낼 수 있습니다</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Editing Inspector Sidebar -->
+      <aside class="inspector-column">
+        <!-- Tabs -->
+        <nav class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-tab="matting" role="tab" aria-selected="true" type="button">
+            ✂️ 영상 누끼
+          </button>
+          <button class="tab-btn" data-tab="watermark" role="tab" aria-selected="false" type="button">
+            🧹 워터마크
+          </button>
+          <button class="tab-btn" data-tab="export" role="tab" aria-selected="false" type="button">
+            💾 내보내기
+          </button>
+        </nav>
+
+        <!-- TAB 1: MATTING (누끼) -->
+        <div id="tab-matting" class="tab-panel active">
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h3>배경 제거 (누끼)</h3>
+                <p class="help">영상·GIF에서 인물이나 배경색을 분리합니다.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggleMatting" />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div id="mattingControls" class="control-stack">
+              <div class="field">
+                <label>분리 엔진</label>
+                <div class="segmented" id="engineSelect">
+                  <button type="button" class="seg-btn active" data-engine="ai">AI 인물 누끼</button>
+                  <button type="button" class="seg-btn" data-engine="chroma">크로마키(색상)</button>
+                </div>
+                <p id="aiStatusText" class="status-note">
+                  MediaPipe 온디바이스 AI(WASM/WebGL)로 인물 배경을 자동 분리합니다.
+                </p>
+              </div>
+
+              <!-- AI-specific controls -->
+              <div id="aiParams" class="sub-group">
+                <div class="field">
+                  <div class="field-row">
+                    <label for="aiThreshold">마스크 민감도</label>
+                    <span id="aiThresholdVal" class="mono">0.50</span>
+                  </div>
+                  <input id="aiThreshold" type="range" min="0.1" max="0.9" step="0.02" value="0.5" />
+                </div>
+              </div>
+
+              <!-- Chroma-specific controls -->
+              <div id="chromaParams" class="sub-group hidden">
+                <div class="field">
+                  <label>제거할 배경 색상</label>
+                  <div class="color-row">
+                    <input id="chromaColor" type="color" value="#00d26a" />
+                    <button id="btnEyedropper" class="btn btn-secondary btn-sm" type="button">
+                      💧 화면에서 색 찍기
+                    </button>
+                  </div>
+                </div>
+                <div class="field">
+                  <div class="field-row">
+                    <label for="chromaTolerance">색상 허용 범위</label>
+                    <span id="chromaToleranceVal" class="mono">55</span>
+                  </div>
+                  <input id="chromaTolerance" type="range" min="10" max="150" step="1" value="55" />
+                </div>
+              </div>
+
+              <!-- Shared Matting Controls -->
+              <div class="field">
+                <div class="field-row">
+                  <label for="mattingFeather">경계 부드럽게 (Feather)</label>
+                  <span id="mattingFeatherVal" class="mono">2px</span>
+                </div>
+                <input id="mattingFeather" type="range" min="0" max="8" step="0.5" value="2" />
+              </div>
+
+              <div class="field">
+                <label>치환할 배경 스타일</label>
+                <div class="bg-grid" id="bgModeGrid">
+                  <button type="button" class="bg-card active" data-bg="transparent">
+                    <span class="swatch swatch-checker"></span>
+                    <span>투명 배경</span>
+                  </button>
+                  <button type="button" class="bg-card" data-bg="green">
+                    <span class="swatch" style="background:#00ff00"></span>
+                    <span>그린스크린</span>
+                  </button>
+                  <button type="button" class="bg-card" data-bg="color">
+                    <span class="swatch" style="background:#1e293b"></span>
+                    <span>단색 배경</span>
+                  </button>
+                  <button type="button" class="bg-card" data-bg="blur">
+                    <span class="swatch swatch-blur"></span>
+                    <span>배경 블러</span>
+                  </button>
+                  <button type="button" class="bg-card" data-bg="image">
+                    <span class="swatch swatch-img">🖼️</span>
+                    <span>이미지 합성</span>
+                  </button>
+                </div>
+              </div>
+
+              <div id="bgColorWrap" class="field hidden">
+                <label>단색 배경 컬러</label>
+                <div class="color-row">
+                  <input id="bgColorPicker" type="color" value="#1e293b" />
+                  <div class="quick-swatches">
+                    <button type="button" class="dot-swatch" data-color="#ffffff" style="background:#ffffff" title="화이트"></button>
+                    <button type="button" class="dot-swatch" data-color="#0f172a" style="background:#0f172a" title="딥네이비"></button>
+                    <button type="button" class="dot-swatch" data-color="#2563eb" style="background:#2563eb" title="스튜디오 블루"></button>
+                    <button type="button" class="dot-swatch" data-color="#fef3c7" style="background:#fef3c7" title="웜크림"></button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="bgBlurWrap" class="field hidden">
+                <div class="field-row">
+                  <label for="bgBlurAmount">블러 강도</label>
+                  <span id="bgBlurVal" class="mono">14px</span>
+                </div>
+                <input id="bgBlurAmount" type="range" min="4" max="32" step="1" value="14" />
+              </div>
+
+              <div id="bgImageWrap" class="field hidden">
+                <label>합성할 배경 이미지</label>
+                <button id="btnPickBgImage" class="btn btn-secondary btn-sm btn-full" type="button">
+                  배경 이미지 불러오기
+                </button>
+                <span id="bgImageName" class="status-note">선택된 이미지 없음</span>
+              </div>
+
+              <label class="checkbox-row">
+                <input type="checkbox" id="toggleInvertMask" />
+                <span>마스크 반전 (배경만 남기기)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: WATERMARK REMOVAL -->
+        <div id="tab-watermark" class="tab-panel">
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h3>워터마크 · 로고 제거</h3>
+                <p class="help">화면 위에서 지울 영역을 드래그해 지정하세요.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" id="toggleWatermark" checked />
+                <span class="slider"></span>
+              </label>
+            </div>
+
+            <div class="control-stack">
+              <button id="btnToggleDrawMode" class="btn btn-primary btn-full" type="button">
+                ✏️ 화면에 워터마크 영역 드래그 지정
+              </button>
+
+              <div class="field">
+                <label>제거 알고리즘</label>
+                <div class="segmented" id="wmModeSelect">
+                  <button type="button" class="seg-btn active" data-wmmode="inpaint">스마트 보간</button>
+                  <button type="button" class="seg-btn" data-wmmode="blur">부드러운 블러</button>
+                  <button type="button" class="seg-btn" data-wmmode="mosaic">모자이크</button>
+                </div>
+                <p class="status-note">
+                  스마트 보간은 상하좌우 경계 픽셀을 역거리 가중치로 채워 로고를 자연스럽게 지웁니다.
+                </p>
+              </div>
+
+              <div class="field">
+                <div class="field-row">
+                  <label for="wmStrength">보정 강도</label>
+                  <span id="wmStrengthVal" class="mono">6</span>
+                </div>
+                <input id="wmStrength" type="range" min="1" max="10" step="1" value="6" />
+              </div>
+
+              <div class="field">
+                <div class="field-row">
+                  <label>지정된 워터마크 영역 (<span id="wmCount">0</span>)</label>
+                  <button id="btnClearBoxes" class="link-btn" type="button">전체 삭제</button>
+                </div>
+                <div id="wmBoxList" class="box-list">
+                  <div class="empty-list">아직 지정된 영역이 없습니다.<br />위 버튼을 누르고 영상 위를 드래그하세요.</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="notice-card">
+            <strong>사용 안내</strong>
+            <p>본인이 제작·촬영한 영상의 편집 앱 로고, 테스트 워터마크, 타임스탬프 정리 용도로 사용해 주세요.</p>
+          </div>
+        </div>
+
+        <!-- TAB 3: EXPORT -->
+        <div id="tab-export" class="tab-panel">
+          <div class="panel-card">
+            <div class="card-head">
+              <div>
+                <h3>선택 구간 내보내기</h3>
+                <p class="help">타임라인에서 지정한 구간만 깔끔하게 렌더링합니다.</p>
+              </div>
+            </div>
+
+            <div class="control-stack">
+              <div class="summary-box" id="exportSummaryBox">
+                <div class="sum-row"><span>처리 구간</span><strong id="expRangeVal" class="mono">-</strong></div>
+                <div class="sum-row"><span>적용 효과</span><strong id="expEffectsVal">없음</strong></div>
+              </div>
+
+              <div class="field">
+                <label>출력 포맷</label>
+                <div class="format-list" id="exportFormatSelect">
+                  <label class="radio-card active">
+                    <input type="radio" name="exportFormat" value="webm" checked />
+                    <div>
+                      <strong>WebM 영상 (VP9)</strong>
+                      <span>가장 빠르고 안정적 · 투명 배경(Alpha) 지원</span>
+                    </div>
+                  </label>
+                  <label class="radio-card">
+                    <input type="radio" name="exportFormat" value="gif" />
+                    <div>
+                      <strong>움직이는 GIF</strong>
+                      <span>블로그·메신저 바로 첨부 · 투명 누끼 GIF 지원</span>
+                    </div>
+                  </label>
+                  <label class="radio-card">
+                    <input type="radio" name="exportFormat" value="mp4" />
+                    <div>
+                      <strong>MP4 영상 (브라우저 지원 시)</strong>
+                      <span id="mp4SupportNote">미지원 브라우저는 WebM으로 자동 전환</span>
+                    </div>
+                  </label>
+                </div>
+              </div>
+
+              <div class="field-2col">
+                <div class="field">
+                  <label for="exportScale">출력 해상도</label>
+                  <select id="exportScale">
+                    <option value="1">원본 크기 (100%)</option>
+                    <option value="720" selected>최대 720p (균형)</option>
+                    <option value="480">최대 480p (GIF 추천)</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label for="exportFps">프레임 (FPS)</label>
+                  <select id="exportFps">
+                    <option value="24">24 FPS (부드러움)</option>
+                    <option value="15" selected>15 FPS (추천)</option>
+                    <option value="10">10 FPS (GIF 경량)</option>
+                  </select>
+                </div>
+              </div>
+
+              <button id="btnExport" class="btn btn-primary btn-lg btn-full" type="button" disabled>
+                선택 구간 렌더링 &amp; 다운로드
+              </button>
+
+              <!-- Progress Area -->
+              <div id="exportProgressWrap" class="progress-wrap hidden">
+                <div class="progress-head">
+                  <span id="exportProgressLabel">렌더링 준비 중...</span>
+                  <span id="exportProgressPct" class="mono">0%</span>
+                </div>
+                <div class="progress-bar">
+                  <div id="exportProgressFill" class="progress-fill"></div>
+                </div>
+                <button id="btnCancelExport" class="btn btn-ghost btn-xs" type="button">작업 취소</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Hidden File Inputs -->
+    <input id="fileInput" type="file" accept="video/*,image/gif" hidden />
+    <input id="bgImageInput" type="file" accept="image/*" hidden />
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
